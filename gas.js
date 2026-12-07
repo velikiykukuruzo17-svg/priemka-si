@@ -4,7 +4,7 @@ var currentGasCompany=null,currentGasStatus='work',gasDevicesCache=[];
 'use strict';
 function node(id){return document.getElementById(id);}
 function make(tag,text,cls){var n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;}
-function workflowLink(){var a=make('a','Стадии и фото','btn-ios');a.href='gas-workflow.html';a.style.cssText='display:block;margin:10px 0;text-decoration:none';return a;}
+function workflowLink(){var a=make('a','Приборы, стадии и фото','btn-ios');a.href='gas-workflow.html';a.style.cssText='display:block;margin:10px 0;text-decoration:none';return a;}
 function link(text,mode,company){var a=make('a',text,'btn-ios');a.href='gas-intake.html?mode='+mode+(company?'&company='+encodeURIComponent(company):'');a.style.cssText='display:block;margin:10px 0;text-decoration:none';return a;}
 window.createGasSection=function(){
   if(node('gasMode')||!node('appContent'))return;
@@ -26,16 +26,16 @@ async function reload(){
     gasDevicesCache=data.devices||[];if(currentGasCompany)renderGasCompanyDevices();else renderGasCompanies();
   }catch(e){c.textContent=e.message;}
 }
-window.showGasMainScreen=function(){currentGasCompany=null;node('gasHeading').textContent='Газовые СИ';var t=node('gasToolbar');t.replaceChildren(link('Приёмка газовых СИ','priemka'),link('Архив газовых актов','archive'),link('Управление газовыми СИ','devices'),workflowLink());renderGasCompanies();reload();};
+window.showGasMainScreen=function(){currentGasCompany=null;node('gasHeading').textContent='Газовые СИ';var t=node('gasToolbar');t.replaceChildren(link('Приёмка газовых СИ','priemka'),link('Архив газовых актов','archive'),workflowLink());renderGasCompanies();reload();};
 window.renderGasCompanies=function(){
   var content=node('gasContent');content.replaceChildren();var companies={};
   gasDevicesCache.forEach(function(d){var c=d.company||'Без компании';if(!companies[c])companies[c]={total:0,work:0,ready:0};companies[c].total++;if(d.status==='В работе')companies[c].work++;if(d.status==='Годен')companies[c].ready++;});
-  Object.keys(companies).sort().forEach(function(name){var stats=companies[name],card=make('div',null,'menu-card'),info=make('div',null,'menu-info');info.append(make('h3',name),make('p',stats.work+' в работе | '+stats.ready+' готово | Всего: '+stats.total));card.appendChild(info);card.onclick=function(){showGasCompany(name);};content.appendChild(card);});
+  Object.keys(companies).sort().forEach(function(name){var stats=companies[name],card=make('div',null,'menu-card'),info=make('div',null,'menu-info');info.append(make('h3',name),make('p',stats.work+' в работе | '+stats.ready+' готово | Всего: '+stats.total));card.appendChild(info);card.onclick=function(){location.href='gas-workflow.html?company='+encodeURIComponent(name);};content.appendChild(card);});
   if(!Object.keys(companies).length)content.textContent='Газовый журнал пока пуст. Старые приборы автоматически не переносятся.';
 };
 window.showGasCompany=function(company){
   currentGasCompany=company;currentGasStatus='work';node('gasHeading').textContent=company;
-  var t=node('gasToolbar');t.replaceChildren(link('Принять приборы компании','priemka',company),link('Управление газовыми СИ','devices'),workflowLink());
+  var t=node('gasToolbar');t.replaceChildren(link('Принять приборы компании','priemka',company),workflowLink());
   var tabs=make('div',null,'tabs');
   [['work','В работе'],['ready','Годен'],['notgood','Не годен'],['issued','Выдан'],['repair','Ремонт']].forEach(function(pair){var tab=make('button',pair[1],'tab');tab.dataset.status=pair[0];tab.onclick=function(){currentGasStatus=pair[0];renderGasCompanyDevices();};tabs.appendChild(tab);});
   var search=make('input');search.type='search';search.id='gasSearch';search.placeholder='Поиск по номеру или названию';search.oninput=renderGasCompanyDevices;t.append(tabs,search);renderGasCompanyDevices();
