@@ -16,7 +16,7 @@ var CSS='.gwf{color:inherit}.gwf *{box-sizing:border-box}.gwf button{font:inheri
 '.gwf-actions{grid-column:2;display:flex;flex-wrap:wrap;gap:8px}.gwf-hint{font-size:13px;color:#fbbf24;margin:0}.gwf-sticky{position:fixed;left:0;right:0;bottom:0;background:#111a33;color:#fff;border-top:1px solid rgba(148,163,184,.4);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;z-index:50}.gwf-sticky button{font:inherit;min-height:44px;padding:8px 14px;border-radius:12px;border:1px solid rgba(148,163,184,.5);background:rgba(148,163,184,.18);color:#fff;cursor:pointer}.gwf-sticky button.primary{background:linear-gradient(180deg,#3b82f6,#2563eb);border-color:#2563eb}.gwf-sticky button.danger{border-color:#f87171;color:#f87171}.gwf-sticky button:disabled{opacity:.45}'+
 '.gwf-overlay{position:fixed;inset:0;background:rgba(0,0,0,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100;padding:12px;gap:10px}.gwf-overlay img{max-width:100%;max-height:78vh;border-radius:8px}.gwf-overlay p{color:#fff;margin:0}.gwf-overlay button{font:inherit;min-height:44px;padding:8px 16px;border-radius:12px;border:1px solid #2563eb;background:#2563eb;color:#fff;cursor:pointer}.gwf-overlay button.ghost{background:transparent;border-color:rgba(255,255,255,.5)}'+
 '.gwf-dialog{background:#111a33;color:#fff;border:1px solid rgba(148,163,184,.4);border-radius:16px;padding:18px;width:min(420px,100%);display:flex;flex-direction:column;gap:10px}.gwf-dialog h3{margin:0;font-size:18px}.gwf-dialog input{min-height:44px;padding:8px 12px;border-radius:12px;border:1px solid rgba(148,163,184,.5);background:rgba(255,255,255,.08);color:#fff;font:inherit}.gwf-dialog .gwf-row{justify-content:flex-end}';
-var S={host:null,devices:[],q:'',filter:'active',selected:new Set(),busy:false,message:'',kind:'',loading:false,resizer:null,fatal:'',t:null,admin:null};
+var S={host:null,devices:[],q:'',filter:'active',selected:new Set(),busy:false,message:'',kind:'',loading:false,resizer:null,fatal:'',t:null,admin:null,serverOk:false};
 function el(tag,text,cls){var n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n;}
 function button(text,fn,cls){var b=el('button',text,cls||'');b.type='button';b.onclick=fn;b.disabled=S.busy;return b;}
 function norm(v){return String(v==null?'':v).toLocaleLowerCase('ru').replace(/\s+/g,' ').trim();}
@@ -48,16 +48,20 @@ async function request(url,options,timeout){var c=new AbortController(),timer=se
 function getUrl(params){var u=new URL(SCRIPT_URL);u.searchParams.set('section','gas');Object.keys(params).forEach(function(k){u.searchParams.set(k,params[k]);});return u.href;}
 async function post(payload,timeout){return request(SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(Object.assign({section:'gas'},payload))},timeout);}
 async function checkServer(){var u=new URL(SCRIPT_URL);u.searchParams.set('action','saveGuard_info');var v=await request(u.href);if(v.saveGuardVersion!==1||!Array.isArray(v.features)||v.features.indexOf('stages')<0||v.features.indexOf('photos')<0)throw new Error('На сервере нет версии со стадиями и фото. Опубликуйте новый Code.gs в действующем развёртывании.');S.hasAdmin=v.features.indexOf('admin')>=0;}
-async function load(){
- S.loading=true;draw();
- try{await checkServer();var d=await request(getUrl({action:'gas_getDevices'}));if(d.section!=='gas'||!Array.isArray(d.devices))throw new Error('Газовый журнал не получен.');S.devices=d.devices;S.fatal='';
+// Версия сервера проверяется один раз при открытии экрана; фоновое обновление не блокирует список.
+async function load(silent){
+ if(!silent){S.loading=true;draw();}
+ try{if(!S.serverOk){await checkServer();S.serverOk=true;}var d=await request(getUrl({action:'gas_getDevices'}));if(d.section!=='gas'||!Array.isArray(d.devices))throw new Error('Газовый журнал не получен.');S.devices=d.devices;S.fatal='';
   var rows=new Set(d.devices.map(function(x){return x.row;}));Array.from(S.selected).forEach(function(r){if(!rows.has(r))S.selected.delete(r);});
- }catch(e){S.fatal=e.message;}
+ }catch(e){if(silent&&S.devices.length)say('Не удалось обновить список: '+e.message,'error');else S.fatal=e.message;}
  finally{S.loading=false;draw();}
 }
+function refresh(){S.serverOk=false;void load();}
 function selectedDevices(){return S.devices.filter(function(d){return S.selected.has(d.row);});}
 function expectedMap(list){var m={};list.forEach(function(d){m[d.row]=d.stage;});return m;}
 function identityMap(list){var m={};list.forEach(function(d){m[d.row]=d.actNumber+'|'+d.serial;});return m;}
+// Локальное отражение результата, который сервер уже подтвердил: список меняется сразу, сверка идёт в фоне.
+function applyStageLocal(list,to){list.forEach(function(d){d.stage=to;if(to==='Поверен — Годен')d.status='Годен';if(to==='Поверен — Не годен')d.status='Не годен';if(to==='Выдан')d.status='Выдан';});}
 // Логин и пароль администратора хранятся только в памяти страницы и только 10 минут.
 function askAdmin(title){
  if(S.admin&&S.admin.until>Date.now())return Promise.resolve(S.admin);
@@ -83,9 +87,9 @@ async function doStage(list,to,override){
  var payload={action:'gas_setStage',rows:list.map(function(d){return d.row;}),stage:to,expected:expectedMap(list),reason:reason,employee:s.user};
  if(override){var cred=await askAdmin('Перевод без фото');if(!cred)return;payload.adminOverride=true;payload.adminLogin=cred.login;payload.adminPassword=cred.password;}
  S.busy=true;say('Сохраняю стадию…','');draw();
- try{await post(payload);S.selected.clear();say('Готово: «'+to+'» — '+list.length+'.','success');}
+ try{await post(payload);applyStageLocal(list,to);S.selected.clear();say('Готово: «'+to+'» — '+list.length+'.','success');}
  catch(e){adminFail(e);say(e.message,'error');}
- finally{S.busy=false;await load();}
+ finally{S.busy=false;draw();void load(true);}
 }
 async function deleteCards(list){
  if(S.busy||!list.length)return;var s=session();if(!s){say('Сессия истекла. Войдите в приложение заново.','error');return;}
@@ -95,9 +99,9 @@ async function deleteCards(list){
  if(!window.confirm('Удалить карточки ('+list.length+')?\n'+names+'\nКопия сохранится на листе «Газ — Удалённые».'))return;
  var cred=await askAdmin('Удаление карточек');if(!cred)return;
  S.busy=true;say('Удаляю…','');draw();
- try{await post({action:'gas_deleteCards',rows:list.map(function(d){return d.row;}),expected:identityMap(list),reason:reason,employee:s.user,adminLogin:cred.login,adminPassword:cred.password});S.selected.clear();say('Удалено карточек: '+list.length+'.','success');}
+ try{await post({action:'gas_deleteCards',rows:list.map(function(d){return d.row;}),expected:identityMap(list),reason:reason,employee:s.user,adminLogin:cred.login,adminPassword:cred.password});var gone=new Set(list.map(function(d){return d.row;}));S.devices=S.devices.filter(function(d){return !gone.has(d.row);});S.selected.clear();say('Удалено карточек: '+list.length+'.','success');}
  catch(e){adminFail(e);say(e.message,'error');}
- finally{S.busy=false;await load();}
+ finally{S.busy=false;draw();void load(true);}
 }
 function blobToBase64(blob){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){var v=String(r.result);res(v.slice(v.indexOf(',')+1));};r.onerror=function(){rej(new Error('Не удалось прочитать фото.'));};r.readAsDataURL(blob);});}
 async function resizeImage(file){
@@ -116,9 +120,9 @@ async function uploadPhoto(d,kind,file){
  if(!file||!/^image\//.test(file.type||'image/jpeg')){say('Выберите изображение.','error');return;}
  if(!canPhoto(d)){say('Прибор выдан: фото не изменяются.','error');return;}
  S.busy=true;say('Подготовка и отправка фото…','');draw();
- try{var img=await (S.resizer||resizeImage)(file);var r=await post({action:'gas_uploadPhoto',row:d.row,kind:kind,mime:img.mime,data:img.data,employee:s.user},90000);say(r.duplicate?'Это фото уже загружено.':'Фото сохранено.','success');}
+ try{var img=await (S.resizer||resizeImage)(file);var r=await post({action:'gas_uploadPhoto',row:d.row,kind:kind,mime:img.mime,data:img.data,employee:s.user},90000);d.photos=Object.assign({meter:null,result:null},d.photos);d.photos[kind]={at:new Date().toISOString(),by:s.user};say(r.duplicate?'Это фото уже загружено.':'Фото сохранено.','success');}
  catch(e){say(e.message,'error');}
- finally{S.busy=false;await load();}
+ finally{S.busy=false;draw();void load(true);}
 }
 async function viewPhoto(d,kind){
  if(S.busy)return;S.busy=true;say('Загружаю фото…','');draw();
@@ -157,7 +161,7 @@ function card(d){
 function injectStyle(){if(document.getElementById('gwf-style'))return;var st=document.createElement('style');st.id='gwf-style';st.textContent=CSS;document.head.appendChild(st);}
 function draw(){
  var app=S.host;if(!app)return;injectStyle();if(!/(^| )gwf( |$)/.test(app.className||''))app.className=((app.className||'')+' gwf').trim();app.replaceChildren();
- var top=el('div',null,'gwf-bar');top.append(el('h2','Приборы, стадии и фото'),button('Обновить',function(){void load();}));app.appendChild(top);
+ var top=el('div',null,'gwf-bar');top.append(el('h2','Приборы, стадии и фото'),button('Обновить',refresh));app.appendChild(top);
  var m=el('p',S.message,'gwf-msg '+S.kind);m.setAttribute('role','status');m.setAttribute('aria-live','polite');app.appendChild(m);
  if(!session()){app.appendChild(el('p','Сессия истекла. Войдите в приложение заново.'));return;}
  if(S.fatal){app.appendChild(el('p',S.fatal,'gwf-msg error'));return;}
@@ -173,7 +177,7 @@ function draw(){
  var chosen=selectedDevices();
  if(chosen.length){var bar=el('div',null,'gwf-sticky');bar.appendChild(el('span','Выбрано: '+chosen.length));var acts=bulkActions(chosen,admin);if(!acts.length&&!admin)bar.appendChild(el('span','Выберите приборы с одной стадией','gwf-hint'));acts.forEach(function(a){var b=button(a.label,function(){void doStage(chosen,a.to,a.override);},'primary');b.disabled=S.busy||!a.enabled;if(!a.enabled)b.title=a.reason;bar.appendChild(b);});if(admin)bar.appendChild(button('Удалить ('+chosen.length+')',function(){void deleteCards(chosen);},'danger'));bar.appendChild(button('Снять выбор',function(){S.selected.clear();draw();}));app.appendChild(bar);}
 }
-function mount(host){S.host=host;S.devices=[];S.q='';S.filter='active';S.selected.clear();S.message='';S.kind='';S.fatal='';S.busy=false;clearTimeout(S.t);draw();if(session())void load();}
+function mount(host){S.host=host;S.devices=[];S.q='';S.filter='active';S.selected.clear();S.message='';S.kind='';S.fatal='';S.busy=false;S.serverOk=false;clearTimeout(S.t);draw();if(session())void load();}
 var api={mount:mount,S:S,actionsFor:actionsFor,bulkActions:bulkActions,stageGroup:stageGroup,matches:matches,canPhoto:canPhoto,load:load,doStage:doStage,deleteCards:deleteCards,uploadPhoto:uploadPhoto,viewPhoto:viewPhoto,draw:draw,setResizer:function(f){S.resizer=f;}};
 window.GasWorkflow=api;window.__gasWorkflow=api;
 })();
