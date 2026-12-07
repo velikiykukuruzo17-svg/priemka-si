@@ -11,7 +11,7 @@ var CSS='.gwf{color:inherit}.gwf *{box-sizing:border-box}.gwf button{font:inheri
 '.gwf-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.gwf-chips button{min-height:40px}.gwf-chips button.on{background:#2563eb;color:#fff;border-color:#2563eb}.gwf h2{font-size:20px;margin:6px 0}.gwf h3{font-size:16px;margin:0 0 4px;overflow-wrap:anywhere}.gwf h4{font-size:16px;margin:18px 0 6px}'+
 '.gwf input[type=search]{flex:1;min-width:200px;min-height:44px;padding:8px 12px;border-radius:12px;border:1px solid rgba(148,163,184,.4);background:rgba(148,163,184,.1);color:inherit;font:inherit}.gwf-msg{min-height:22px;margin:6px 0;opacity:.8}.gwf-msg.error{color:#f87171;opacity:1}.gwf-msg.success{color:#4ade80;opacity:1}'+
 '.gwf-card{display:grid;grid-template-columns:auto 1fr;gap:10px 12px;border:1px solid rgba(148,163,184,.3);background:rgba(148,163,184,.08);border-radius:16px;padding:14px;margin:10px 0}.gwf-pick{grid-row:1/3;padding-top:4px}.gwf-pick input{width:22px;height:22px}.gwf-meta{margin:2px 0;opacity:.75;font-size:14px;overflow-wrap:anywhere}'+
-'.gwf-badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid rgba(148,163,184,.5)}.gwf-ok{color:#4ade80;border-color:#4ade80}.gwf-bad{color:#f87171;border-color:#f87171}.gwf-ready{color:#60a5fa;border-color:#60a5fa}.gwf-side{color:#fbbf24;border-color:#fbbf24}'+
+'.gwf-badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid rgba(148,163,184,.5)}.gwf-badge+.gwf-badge{margin-left:6px}.gwf-ok{color:#4ade80;border-color:#4ade80}.gwf-bad{color:#f87171;border-color:#f87171}.gwf-ready{color:#60a5fa;border-color:#60a5fa}.gwf-side{color:#fbbf24;border-color:#fbbf24}'+
 '.gwf-photos{grid-column:2;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.gwf-slot{border:1px dashed rgba(148,163,184,.5);border-radius:12px;padding:10px}.gwf-slot strong{display:block}.gwf-has{color:#4ade80}.gwf-none{color:#fbbf24}.gwf-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.gwf-slot button{min-height:40px;padding:6px 10px}'+
 '.gwf-actions{grid-column:2;display:flex;flex-wrap:wrap;gap:8px}.gwf-hint{font-size:13px;color:#fbbf24;margin:0}.gwf-sticky{position:fixed;left:0;right:0;bottom:0;background:#111a33;color:#fff;border-top:1px solid rgba(148,163,184,.4);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;z-index:50}.gwf-sticky button{font:inherit;min-height:44px;padding:8px 14px;border-radius:12px;border:1px solid rgba(148,163,184,.5);background:rgba(148,163,184,.18);color:#fff;cursor:pointer}.gwf-sticky button.primary{background:linear-gradient(180deg,#3b82f6,#2563eb);border-color:#2563eb}.gwf-sticky button.danger{border-color:#f87171;color:#f87171}.gwf-sticky button:disabled{opacity:.45}'+
 '.gwf-overlay{position:fixed;inset:0;background:rgba(0,0,0,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100;padding:12px;gap:10px}.gwf-overlay img{max-width:100%;max-height:78vh;border-radius:8px}.gwf-overlay p{color:#fff;margin:0}.gwf-overlay button{font:inherit;min-height:44px;padding:8px 16px;border-radius:12px;border:1px solid #2563eb;background:#2563eb;color:#fff;cursor:pointer}.gwf-overlay button.ghost{background:transparent;border-color:rgba(255,255,255,.5)}'+
@@ -25,6 +25,8 @@ function session(){try{var s=JSON.parse(localStorage.getItem('priemkaSession')||
 function isAdmin(){var s=session();return !!s&&String(s.role||'').trim().toLowerCase()==='admin';}
 function stageGroup(stage){if(stage==='Принят'||stage==='На выдаче'||stage==='Выдан')return stage;if(String(stage).indexOf('Поверен')===0)return 'Поверен';return 'Прочее';}
 function stageClass(stage){if(stage==='Поверен — Годен')return 'gwf-ok';if(stage==='Поверен — Не годен')return 'gwf-bad';if(stage==='На выдаче'||stage==='Выдан')return 'gwf-ready';if(stage==='Принят')return '';return 'gwf-side';}
+// Результат поверки хранится в статусе и не пропадает на стадиях «На выдаче» и «Выдан».
+function verdict(d){var s=String(d.status||'');if(s==='Годен'||s==='Не годен')return s;if(d.stage==='Поверен — Годен')return 'Годен';if(d.stage==='Поверен — Не годен')return 'Не годен';return '';}
 function hasBothPhotos(d){return !!(d.photos&&d.photos.meter&&d.photos.result);}
 function actionsFor(d,admin){
  var next=NEXT[d.stage]||[];
@@ -60,8 +62,8 @@ function refresh(){S.serverOk=false;void load();}
 function selectedDevices(){return S.devices.filter(function(d){return S.selected.has(d.row);});}
 function expectedMap(list){var m={};list.forEach(function(d){m[d.row]=d.stage;});return m;}
 function identityMap(list){var m={};list.forEach(function(d){m[d.row]=d.actNumber+'|'+d.serial;});return m;}
-// Локальное отражение результата, который сервер уже подтвердил: список меняется сразу, сверка идёт в фоне.
-function applyStageLocal(list,to){list.forEach(function(d){d.stage=to;if(to==='Поверен — Годен')d.status='Годен';if(to==='Поверен — Не годен')d.status='Не годен';if(to==='Выдан')d.status='Выдан';});}
+// Локальное отражение результата, который сервер уже подтвердил: список меняется сразу, сверка идёт в фоне. Статус «Годен»/«Не годен» при выдаче не затирается.
+function applyStageLocal(list,to){list.forEach(function(d){d.stage=to;if(to==='Поверен — Годен')d.status='Годен';if(to==='Поверен — Не годен')d.status='Не годен';});}
 // Логин и пароль администратора хранятся только в памяти страницы и только 10 минут.
 function askAdmin(title){
  if(S.admin&&S.admin.until>Date.now())return Promise.resolve(S.admin);
@@ -147,6 +149,7 @@ function card(d){
  var admin=isAdmin(),acts=actionsFor(d,admin),art=el('article',null,'gwf-card'),pick=el('label',null,'gwf-pick'),box=el('input');box.type='checkbox';box.checked=S.selected.has(d.row);box.disabled=S.busy||(!acts.length&&!admin);box.setAttribute('aria-label','Выбрать '+d.name+' '+d.serial);
  box.onchange=function(){if(box.checked)S.selected.add(d.row);else S.selected.delete(d.row);draw();};pick.appendChild(box);
  var main=el('div');main.appendChild(el('h3',(d.name||'')+' · '+d.serial));main.appendChild(el('span',d.stage,'gwf-badge '+stageClass(d.stage)));
+ var vd=verdict(d);if(vd&&String(d.stage).indexOf('Поверен')!==0)main.appendChild(el('span','Результат поверки: '+vd,'gwf-badge '+(vd==='Годен'?'gwf-ok':'gwf-bad')));
  main.appendChild(el('p',d.type+' · акт '+d.actNumber+' · '+(d.company||'Без клиента'),'gwf-meta'));if(d.owner)main.appendChild(el('p','Собственник: '+d.owner,'gwf-meta'));if(d.address)main.appendChild(el('p','Адрес: '+d.address,'gwf-meta'));
  if(d.stage==='Принят'&&d.status!=='В работе')main.appendChild(el('p','Статус: '+d.status,'gwf-meta'));
  art.append(pick,main);
@@ -178,6 +181,6 @@ function draw(){
  if(chosen.length){var bar=el('div',null,'gwf-sticky');bar.appendChild(el('span','Выбрано: '+chosen.length));var acts=bulkActions(chosen,admin);if(!acts.length&&!admin)bar.appendChild(el('span','Выберите приборы с одной стадией','gwf-hint'));acts.forEach(function(a){var b=button(a.label,function(){void doStage(chosen,a.to,a.override);},'primary');b.disabled=S.busy||!a.enabled;if(!a.enabled)b.title=a.reason;bar.appendChild(b);});if(admin)bar.appendChild(button('Удалить ('+chosen.length+')',function(){void deleteCards(chosen);},'danger'));bar.appendChild(button('Снять выбор',function(){S.selected.clear();draw();}));app.appendChild(bar);}
 }
 function mount(host){S.host=host;S.devices=[];S.q='';S.filter='active';S.selected.clear();S.message='';S.kind='';S.fatal='';S.busy=false;S.serverOk=false;clearTimeout(S.t);draw();if(session())void load();}
-var api={mount:mount,S:S,actionsFor:actionsFor,bulkActions:bulkActions,stageGroup:stageGroup,matches:matches,canPhoto:canPhoto,load:load,doStage:doStage,deleteCards:deleteCards,uploadPhoto:uploadPhoto,viewPhoto:viewPhoto,draw:draw,setResizer:function(f){S.resizer=f;}};
+var api={mount:mount,S:S,actionsFor:actionsFor,bulkActions:bulkActions,stageGroup:stageGroup,matches:matches,canPhoto:canPhoto,verdict:verdict,load:load,doStage:doStage,deleteCards:deleteCards,uploadPhoto:uploadPhoto,viewPhoto:viewPhoto,draw:draw,setResizer:function(f){S.resizer=f;}};
 window.GasWorkflow=api;window.__gasWorkflow=api;
 })();
