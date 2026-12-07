@@ -1,3 +1,47 @@
+
+// Общий клиент подтверждённого сохранения. Идентификаторы переживают перезагрузку.
+(function(){
+'use strict';
+if(window.priemkaSaveClient)return;
+var busy=false;
+function key(scope){return 'save_guard_ops_v1_'+scope;}
+function read(scope){var raw=localStorage.getItem(key(scope));var a=raw?JSON.parse(raw):[];if(!Array.isArray(a))throw new Error('Повреждены сохранённые идентификаторы операций. Не отправляйте заявку повторно до проверки.');return a;}
+function put(scope,a){localStorage.setItem(key(scope),JSON.stringify(a.slice(-40)));}
+async function fingerprint(data){var digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(data)));return Array.from(new Uint8Array(digest)).map(function(n){return n.toString(16).padStart(2,'0');}).join('');}
+async function send(scope,data,url,formEncoded,feature){
+ if(busy)throw new Error('Сохранение уже выполняется. Дождитесь ответа.');
+ busy=true;
+ try{
+  var infoUrl=new URL(url);infoUrl.searchParams.set('action','saveGuard_info');
+  var infoResponse=await fetch(infoUrl.href,{cache:'no-store'});if(!infoResponse.ok)throw new Error('Проверка сервера: HTTP '+infoResponse.status);
+  var info=await infoResponse.json();
+  if(info.status!=='success'||info.saveGuardVersion!==1)throw new Error('Сайт и сервер разных версий. Опубликуйте новый Code.gs в действующем развёртывании. Заявка не отправлена.');
+  if(feature&&!(Array.isArray(info.features)&&info.features.indexOf(feature)>=0))throw new Error('Серверная версия не поддерживает «'+feature+'». Опубликуйте новый Code.gs в действующем развёртывании. Заявка не отправлена.');
+  var hash=await fingerprint(data),ops=read(scope),operation=ops.find(function(v){return v.hash===hash;});
+  if(!operation){operation={hash:hash,id:crypto.randomUUID(),duplicateOf:[],createdAt:new Date().toISOString()};ops.push(operation);put(scope,ops);}
+  for(var attempt=0;attempt<3;attempt++){
+   var payload=Object.assign({},data,{requestId:operation.id,duplicateOf:operation.duplicateOf||[]});
+   if(scope==='gas')payload.section='gas';
+   var options={method:'POST',headers:{},cache:'no-store'};
+   if(formEncoded){var body=new URLSearchParams();Object.keys(payload).forEach(function(k){var v=payload[k];body.set(k,typeof v==='object'?JSON.stringify(v):String(v));});options.headers['Content-Type']='application/x-www-form-urlencoded;charset=UTF-8';options.body=body.toString();}
+   else{options.headers['Content-Type']='text/plain;charset=UTF-8';options.body=JSON.stringify(payload);}
+   var controller=new AbortController(),timer=setTimeout(function(){controller.abort();},90000),response,result;
+   try{options.signal=controller.signal;response=await fetch(url,options);if(!response.ok)throw new Error('HTTP '+response.status);result=await response.json();}finally{clearTimeout(timer);}
+   if(scope==='gas'&&result.section!=='gas')throw new Error('Сервер не подтвердил газовый раздел.');
+   if(result.status==='duplicate'&&result.code==='DUPLICATE_CONFIRMATION_REQUIRED'){
+    if(!Array.isArray(result.actNumbers)||!result.actNumbers.length)throw new Error('Сервер не указал существующие акты.');
+    if(!confirm(result.message+'\n\nСоздать именно отдельную новую заявку? Нажмите «Отмена», если это повторное нажатие.'))throw new Error('Создание новой заявки отменено. Существующие акты не изменены.');
+    operation.duplicateOf=result.actNumbers.map(String);put(scope,ops);continue;
+   }
+   if(result.status!=='success'||!result.actNumber)throw new Error(result.message||'Сервер не подтвердил сохранение.');
+   operation.actNumber=String(result.actNumber);put(scope,ops);return result;
+  }
+  throw new Error('Список совпадений изменился. Проверьте существующие акты и повторите проверку.');
+ }catch(err){if(err.name==='AbortError')throw new Error('За 90 секунд подтверждение не получено. Не создавайте новый акт: повторите эту же отправку с сохранённым идентификатором.');throw err;}
+ finally{busy=false;}
+}
+window.priemkaSaveClient={send:send,isBusy:function(){return busy;},reset:function(scope){if(busy)throw new Error('Дождитесь результата сохранения.');localStorage.removeItem(key(scope));}};
+})();
 (function () {
 'use strict';
 window.gasApiUrl = function () { return SCRIPT_URL + '?section=gas'; };
@@ -19,7 +63,7 @@ function readDevices(validate) {
     if (validate && reading && !/^\d+(?:[.,]\d+)?$/.test(reading)) throw new Error('Показания: введите неотрицательное число без единиц измерения.');
     var first=dual ? field(n,'serialDual1_') : field(n,'serialField');
     var second=dual ? field(n,'serialDual2_') : '';
-    var d={type:field(n,'typeField'),name:field(n,'nameField'),serial:first+(second?'/'+second:''),address:field(n,'addressField'),note:field(n,'noteField'),akb:!!el('akbCheck'+n)?.checked,reading:reading};
+    var d={type:field(n,'typeField'),name:field(n,'nameField'),serial:first+(second?'/'+second:''),address:field(n,'addressField'),owner:field(n,'ownerField'),note:field(n,'noteField'),akb:!!el('akbCheck'+n)?.checked,reading:reading};
     if(b.dataset.workType)d.workType=b.dataset.workType;
     if (validate && (!d.type || !d.name || !first)) throw new Error('Заполните название, тип и заводской номер каждого прибора.');
     return d;
@@ -40,6 +84,11 @@ window.createDeviceBlock=function(n) {
   input.placeholder='Например: 00123,45'; input.pattern='[0-9]+([.,][0-9]+)?';
   input.oninput=saveFormData; group.append(label,input);
   b.querySelector('[id="serialField'+n+'"]').closest('.field-group').after(group);
+  var ownerGroup=document.createElement('div'),ownerLabel=document.createElement('label'),ownerInput=document.createElement('input');
+  ownerGroup.className='field-group';ownerLabel.textContent='Собственник (необязательно):';ownerLabel.htmlFor='ownerField'+n;
+  ownerInput.id='ownerField'+n;ownerInput.type='text';ownerInput.autocomplete='off';ownerInput.placeholder='Если отличается от клиента';ownerInput.maxLength=500;ownerInput.oninput=saveFormData;
+  ownerGroup.append(ownerLabel,ownerInput);
+  var addressInput=b.querySelector('[id="addressField'+n+'"]');if(addressInput&&addressInput.closest('.field-group'))addressInput.closest('.field-group').before(ownerGroup);else group.after(ownerGroup);
   return b;
 };
 window.loadDictionaries=function(){
@@ -70,7 +119,7 @@ window.loadActData=function(act) {
   (act.devices||[]).forEach(function(d) {
     var n=++deviceCounter;var block=createDeviceBlock(n);block.dataset.workType=d.workType||'';
     el('typeField'+n).value=d.type||''; el('nameField'+n).value=d.name||'';
-    el('addressField'+n).value=d.address||'';el('noteField'+n).value=d.note||'';
+    el('addressField'+n).value=d.address||'';el('noteField'+n).value=d.note||'';if(el('ownerField'+n))el('ownerField'+n).value=d.owner||'';
     el('readingField'+n).value=d.reading == null ? '' : String(d.reading);
     checkType(n);
     if(isDualSerialType(n) && String(d.serial||'').includes('/')) {
@@ -89,7 +138,9 @@ window.loadFormData=function() {
   finally {awaitingDraft=false;}
 };
 window.newAct=function() {
+  if(priemkaSaveClient.isBusy()){alert('Дождитесь результата сохранения.');return;}
   if(!confirm('Очистить газовый черновик и создать новый акт?'))return;
+  priemkaSaveClient.reset('gas');
   loadActData({devices:[]});localStorage.removeItem('gas_priemkaFormData');
   localStorage.removeItem('gas_lastActNumber');el('printBtn').style.display='none';
 };
@@ -100,14 +151,7 @@ async function get(action,params) {
   if(data.status==='error')throw new Error(data.message||data.error||'Ошибка сервера');return data;
 }
 async function sendAct(data) {
-  await get('info');
-  var serialized=JSON.stringify(data);
-  if(serialized!==pendingPayload){pendingPayload=serialized;pendingId=uid();}
-  data.section='gas';data.requestId=pendingId;
-  var response=await fetch(gasApiUrl(),{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(data)});
-  if(!response.ok)throw new Error('HTTP '+response.status);
-  var result=await response.json();
-  if(result.section!=='gas'||result.status!=='success')throw new Error(result.message||'Сервер не подтвердил создание газового акта.');
+  var result=await priemkaSaveClient.send('gas',data,gasApiUrl(),false,'owner');
   localStorage.setItem('gas_lastActNumber',result.actNumber);
   if(el('printBtn'))el('printBtn').style.display='block';
   pendingPayload=null;pendingId=null;
@@ -115,6 +159,7 @@ async function sendAct(data) {
 }
 function today() { var n=new Date();return ('0'+n.getDate()).slice(-2)+'.'+('0'+(n.getMonth()+1)).slice(-2)+'.'+n.getFullYear(); }
 window.submitAct=async function() {
+  if(priemkaSaveClient.isBusy())return;
   var button=el('submitBtn');
   try {
     var data={date:today(),company:el('companyInput').value.trim(),phone:el('clientPhone').value.trim(),employee:currentUser,email:settings.email||'',actType:'Приёмка',devices:readDevices(true)};
@@ -123,15 +168,16 @@ window.submitAct=async function() {
     button.disabled=true;setStatus('Создание газового акта...','loading');
     var result=await sendAct(data);
     localStorage.removeItem('gas_priemkaFormData');
-    setStatus(esc('Создан акт №'+result.actNumber+(result.warning?' — '+result.warning:'. PDF отправлен на '+data.email)),result.warning?'loading':'success');
+    setStatus(esc((result.duplicate?'Уже сохранён акт №':'Создан акт №')+result.actNumber+(result.warning?' — '+result.warning:'. Подтверждено сервером.')),result.warning?'loading':'success');
     loadDevices();
   } catch(e) {setStatus(esc(e.message)+' Повторная отправка неизменённых данных использует тот же идентификатор запроса.','error');}
   finally {button.disabled=false;}
 };
 window.createReturnAct=async function(company,devices) {
+  if(priemkaSaveClient.isBusy())return;
   if(!confirm('Создать газовый акт возврата для «'+company+'»?'))return;
   try {
-    var data={date:today(),company:company,phone:devices[0]?.phone||'',employee:currentUser,email:settings.email||'',actType:'Выдача',devices:devices.map(function(d){return {type:d.type,name:d.name,serial:d.serial,address:d.address,akb:d.akb===true||d.akb==='Да',note:d.repairReason||d.note||'',reading:d.reading==null?'':String(d.reading),workType:d.status||'Поверка (годен)'};})};
+    var data={date:today(),company:company,phone:devices[0]?.phone||'',employee:currentUser,email:settings.email||'',actType:'Выдача',devices:devices.map(function(d){return {type:d.type,name:d.name,serial:d.serial,address:d.address,owner:d.owner||'',akb:d.akb===true||d.akb==='Да',note:d.repairReason||d.note||'',reading:d.reading==null?'':String(d.reading),workType:d.status||'Поверка (годен)'};})};
     var result=await sendAct(data);alert('Создан газовый акт №'+result.actNumber+(result.warning?'\n'+result.warning:''));
   } catch(e) {alert(e.message);}
 };
