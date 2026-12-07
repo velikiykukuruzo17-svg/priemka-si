@@ -1,4 +1,4 @@
-// Газовые СИ: стадии и фото. Отдельная страница, существующие экраны не изменяются.
+// Газовые СИ: приборы, стадии и фото. Встраивается в экран «Газовые СИ» основного приложения.
 (function(){
 'use strict';
 var SCRIPT_URL='https://script.google.com/macros/s/AKfycbwUwzsr0HFAtYLaHKHJ0dbS0J-iqWVQRBMzpmoPnDzEJkzb3r60lXi42vtDuxMJLgqI/exec';
@@ -6,14 +6,21 @@ var NEXT={'Принят':['Поверен — Годен','Поверен — Н
 var LABEL={'Поверен — Годен':'Поверен — Годен','Поверен — Не годен':'Поверен — Не годен','На выдаче':'Документы готовы → На выдаче','Выдан':'Выдан клиенту'};
 var FILTERS=[['active','Активные'],['Принят','Принят'],['Поверен','Поверен'],['На выдаче','На выдаче'],['Выдан','Выдан'],['all','Все']];
 var KINDS=[['meter','Счётчик'],['result','Результат']];
-var S={devices:[],q:'',filter:'active',selected:new Set(),busy:false,message:'',kind:'',loading:false,resizer:null,fatal:''};
-function $(id){return document.getElementById(id);}
+var CSS='.gwf{color:inherit}.gwf *{box-sizing:border-box}.gwf button{font:inherit;min-height:44px;padding:8px 14px;border-radius:12px;border:1px solid rgba(148,163,184,.4);background:rgba(148,163,184,.14);color:inherit;cursor:pointer}.gwf button.primary{background:linear-gradient(180deg,#3b82f6,#2563eb);border-color:#2563eb;color:#fff}.gwf button:disabled{opacity:.45;cursor:not-allowed}'+
+'.gwf-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.gwf-chips button{min-height:40px}.gwf-chips button.on{background:#2563eb;color:#fff;border-color:#2563eb}.gwf h2{font-size:20px;margin:6px 0}.gwf h3{font-size:16px;margin:0 0 4px;overflow-wrap:anywhere}.gwf h4{font-size:16px;margin:18px 0 6px}'+
+'.gwf input[type=search]{flex:1;min-width:200px;min-height:44px;padding:8px 12px;border-radius:12px;border:1px solid rgba(148,163,184,.4);background:rgba(148,163,184,.1);color:inherit;font:inherit}.gwf-msg{min-height:22px;margin:6px 0;opacity:.8}.gwf-msg.error{color:#f87171;opacity:1}.gwf-msg.success{color:#4ade80;opacity:1}'+
+'.gwf-card{display:grid;grid-template-columns:auto 1fr;gap:10px 12px;border:1px solid rgba(148,163,184,.3);background:rgba(148,163,184,.08);border-radius:16px;padding:14px;margin:10px 0}.gwf-pick{grid-row:1/3;padding-top:4px}.gwf-pick input{width:22px;height:22px}.gwf-meta{margin:2px 0;opacity:.75;font-size:14px;overflow-wrap:anywhere}'+
+'.gwf-badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid rgba(148,163,184,.5)}.gwf-ok{color:#4ade80;border-color:#4ade80}.gwf-bad{color:#f87171;border-color:#f87171}.gwf-ready{color:#60a5fa;border-color:#60a5fa}.gwf-side{color:#fbbf24;border-color:#fbbf24}'+
+'.gwf-photos{grid-column:2;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.gwf-slot{border:1px dashed rgba(148,163,184,.5);border-radius:12px;padding:10px}.gwf-slot strong{display:block}.gwf-has{color:#4ade80}.gwf-none{color:#fbbf24}.gwf-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.gwf-slot button{min-height:40px;padding:6px 10px}'+
+'.gwf-actions{grid-column:2;display:flex;flex-wrap:wrap;gap:8px}.gwf-hint{font-size:13px;color:#fbbf24;margin:0}.gwf-sticky{position:fixed;left:0;right:0;bottom:0;background:#111a33;color:#fff;border-top:1px solid rgba(148,163,184,.4);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;z-index:50}'+
+'.gwf-overlay{position:fixed;inset:0;background:rgba(0,0,0,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100;padding:12px;gap:10px}.gwf-overlay img{max-width:100%;max-height:78vh;border-radius:8px}.gwf-overlay p{color:#fff;margin:0}';
+var S={host:null,devices:[],q:'',filter:'active',selected:new Set(),busy:false,message:'',kind:'',loading:false,resizer:null,fatal:'',t:null};
 function el(tag,text,cls){var n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n;}
 function button(text,fn,cls){var b=el('button',text,cls||'');b.type='button';b.onclick=fn;b.disabled=S.busy;return b;}
 function norm(v){return String(v==null?'':v).toLocaleLowerCase('ru').replace(/\s+/g,' ').trim();}
 function session(){try{var s=JSON.parse(localStorage.getItem('priemkaSession')||'{}');if(s&&s.user&&s.expires&&new Date(s.expires)>new Date())return s;}catch(e){}return null;}
 function stageGroup(stage){if(stage==='Принят'||stage==='На выдаче'||stage==='Выдан')return stage;if(String(stage).indexOf('Поверен')===0)return 'Поверен';return 'Прочее';}
-function stageClass(stage){if(stage==='Поверен — Годен')return 'stage-ok';if(stage==='Поверен — Не годен')return 'stage-bad';if(stage==='На выдаче'||stage==='Выдан')return 'stage-ready';if(stage==='Принят')return '';return 'stage-side';}
+function stageClass(stage){if(stage==='Поверен — Годен')return 'gwf-ok';if(stage==='Поверен — Не годен')return 'gwf-bad';if(stage==='На выдаче'||stage==='Выдан')return 'gwf-ready';if(stage==='Принят')return '';return 'gwf-side';}
 function hasBothPhotos(d){return !!(d.photos&&d.photos.meter&&d.photos.result);}
 function actionsFor(d){
  var next=NEXT[d.stage]||[];
@@ -32,7 +39,7 @@ function matches(d){
  return norm([d.company,d.owner,d.name,d.type,d.serial,d.actNumber,d.address].join(' ')).indexOf(q)>=0;
 }
 function fmt(at){var t=new Date(at);return isNaN(t.getTime())?'':t.toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});}
-function say(text,kind){S.message=text||'';S.kind=kind||'';var m=$('msg');if(m){m.textContent=S.message;m.className='msg '+S.kind;}}
+function say(text,kind){S.message=text||'';S.kind=kind||'';var m=S.host&&S.host.querySelector('.gwf-msg');if(m){m.textContent=S.message;m.className='gwf-msg '+S.kind;}}
 async function request(url,options,timeout){var c=new AbortController(),timer=setTimeout(function(){c.abort();},timeout||45000);try{options=Object.assign({cache:'no-store',signal:c.signal},options||{});var r=await fetch(url,options);if(!r.ok)throw new Error('HTTP '+r.status);var data;try{data=await r.json();}catch(e){throw new Error('Сервер вернул не JSON. Проверьте развёртывание Apps Script.');}if(data.status==='error')throw new Error(data.message||'Ошибка сервера');return data;}catch(e){if(e.name==='AbortError')throw new Error('Сервер не ответил вовремя. Проверьте результат в списке перед повтором.');throw e;}finally{clearTimeout(timer);}}
 function getUrl(params){var u=new URL(SCRIPT_URL);u.searchParams.set('section','gas');Object.keys(params).forEach(function(k){u.searchParams.set(k,params[k]);});return u.href;}
 async function post(payload,timeout){return request(SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(Object.assign({section:'gas'},payload))},timeout);}
@@ -47,7 +54,7 @@ async function load(){
 function selectedDevices(){return S.devices.filter(function(d){return S.selected.has(d.row);});}
 function expectedMap(list){var m={};list.forEach(function(d){m[d.row]=d.stage;});return m;}
 async function doStage(list,to){
- if(S.busy||!list.length)return;var s=session();if(!s){say('Сессия истекла. Войдите в приложение.','error');return;}
+ if(S.busy||!list.length)return;var s=session();if(!s){say('Сессия истекла. Войдите в приложение заново.','error');return;}
  var reason='';
  if(to==='Поверен — Не годен'){reason=window.prompt('Причина непригодности (обязательно):');if(reason==null)return;reason=reason.trim();if(!reason){say('Причина обязательна для стадии «Не годен».','error');return;}}
  var names=list.slice(0,5).map(function(d){return d.name+' '+d.serial;}).join(', ')+(list.length>5?' и ещё '+(list.length-5):'');
@@ -70,7 +77,7 @@ async function resizeImage(file){
  }finally{URL.revokeObjectURL(url);}
 }
 async function uploadPhoto(d,kind,file){
- if(S.busy)return;var s=session();if(!s){say('Сессия истекла. Войдите в приложение.','error');return;}
+ if(S.busy)return;var s=session();if(!s){say('Сессия истекла. Войдите в приложение заново.','error');return;}
  if(!file||!/^image\//.test(file.type||'image/jpeg')){say('Выберите изображение.','error');return;}
  if(!canPhoto(d)){say('Прибор выдан: фото не изменяются.','error');return;}
  S.busy=true;say('Подготовка и отправка фото…','');draw();
@@ -81,16 +88,16 @@ async function uploadPhoto(d,kind,file){
 async function viewPhoto(d,kind){
  if(S.busy)return;S.busy=true;say('Загружаю фото…','');draw();
  try{var p=await request(getUrl({action:'gas_getPhoto',row:String(d.row),kind:kind}),{},60000);if(p.mime!=='image/jpeg'||!p.data)throw new Error('Фото недоступно.');
-  var overlay=el('div',null,'overlay'),img=el('img');img.src='data:'+p.mime+';base64,'+p.data;img.alt=(kind==='meter'?'Счётчик':'Результат')+' '+d.serial;
+  var overlay=el('div',null,'gwf-overlay'),img=el('img');img.src='data:'+p.mime+';base64,'+p.data;img.alt=(kind==='meter'?'Счётчик':'Результат')+' '+d.serial;
   var close=el('button','Закрыть','primary');close.type='button';close.onclick=function(){overlay.remove();};
   overlay.append(img,el('p',(kind==='meter'?'Счётчик':'Результат')+' · '+d.name+' '+d.serial+' · '+fmt(p.at)+(p.by?' · '+p.by:'')),close);document.body.appendChild(overlay);say('','');}
  catch(e){say(e.message,'error');}
  finally{S.busy=false;draw();}
 }
 function slot(d,kind,title){
- var box=el('div',null,'slot'),info=d.photos&&d.photos[kind];box.appendChild(el('strong',title));
- box.appendChild(el('span',info?'✓ '+fmt(info.at)+(info.by?' · '+info.by:''):'Фото нет',info?'has':'none'));
- var row=el('div',null,'row');
+ var box=el('div',null,'gwf-slot'),info=d.photos&&d.photos[kind];box.appendChild(el('strong',title));
+ box.appendChild(el('span',info?'✓ '+fmt(info.at)+(info.by?' · '+info.by:''):'Фото нет',info?'gwf-has':'gwf-none'));
+ var row=el('div',null,'gwf-row');
  if(canPhoto(d)){
   [['📷 Камера',true],['🖼 Галерея',false]].forEach(function(p){var input=el('input');input.type='file';input.accept='image/*';if(p[1])input.setAttribute('capture','environment');input.style.display='none';input.onchange=function(){var f=input.files&&input.files[0];input.value='';if(f)void uploadPhoto(d,kind,f);};var b=button(info&&p[1]?'📷 Заменить':p[0],function(){input.click();});row.append(input,b);});
  }
@@ -98,37 +105,37 @@ function slot(d,kind,title){
  box.appendChild(row);return box;
 }
 function card(d){
- var acts=actionsFor(d),art=el('article',null,'card'),pick=el('label',null,'pick'),box=el('input');box.type='checkbox';box.checked=S.selected.has(d.row);box.disabled=S.busy||!acts.length;box.setAttribute('aria-label','Выбрать '+d.name+' '+d.serial);
+ var acts=actionsFor(d),art=el('article',null,'gwf-card'),pick=el('label',null,'gwf-pick'),box=el('input');box.type='checkbox';box.checked=S.selected.has(d.row);box.disabled=S.busy||!acts.length;box.setAttribute('aria-label','Выбрать '+d.name+' '+d.serial);
  box.onchange=function(){if(box.checked)S.selected.add(d.row);else S.selected.delete(d.row);draw();};pick.appendChild(box);
- var main=el('div');main.appendChild(el('h3',(d.name||'')+' · '+d.serial));main.appendChild(el('span',d.stage,'badge '+stageClass(d.stage)));
- main.appendChild(el('p',d.type+' · акт '+d.actNumber,'meta'));if(d.owner)main.appendChild(el('p','Собственник: '+d.owner,'meta'));if(d.address)main.appendChild(el('p','Адрес: '+d.address,'meta'));
- if(d.stage==='Принят'&&d.status!=='В работе')main.appendChild(el('p','Статус: '+d.status,'meta'));
+ var main=el('div');main.appendChild(el('h3',(d.name||'')+' · '+d.serial));main.appendChild(el('span',d.stage,'gwf-badge '+stageClass(d.stage)));
+ main.appendChild(el('p',d.type+' · акт '+d.actNumber+' · '+(d.company||'Без клиента'),'gwf-meta'));if(d.owner)main.appendChild(el('p','Собственник: '+d.owner,'gwf-meta'));if(d.address)main.appendChild(el('p','Адрес: '+d.address,'gwf-meta'));
+ if(d.stage==='Принят'&&d.status!=='В работе')main.appendChild(el('p','Статус: '+d.status,'gwf-meta'));
  art.append(pick,main);
- var photos=el('div',null,'photos');KINDS.forEach(function(k){photos.appendChild(slot(d,k[0],k[1]));});art.appendChild(photos);
- var actions=el('div',null,'actions');
+ var photos=el('div',null,'gwf-photos');KINDS.forEach(function(k){photos.appendChild(slot(d,k[0],k[1]));});art.appendChild(photos);
+ var actions=el('div',null,'gwf-actions');
  acts.forEach(function(a){var b=button(a.label,function(){void doStage([d],a.to);},a.to==='Выдан'||a.to==='На выдаче'?'primary':'');b.disabled=S.busy||!a.enabled;if(!a.enabled)b.title=a.reason;actions.appendChild(b);});
- var blocked=acts.find(function(a){return !a.enabled;});if(blocked)actions.appendChild(el('p',blocked.reason,'hint'));
- if(['Ремонт','Калибровка','Настройка','Брак'].indexOf(d.stage)>=0)actions.appendChild(el('p','Статус «'+d.stage+'» меняется в разделе «Управление газовыми СИ».','hint'));
+ var blocked=acts.find(function(a){return !a.enabled;});if(blocked)actions.appendChild(el('p',blocked.reason,'gwf-hint'));
+ if(['Ремонт','Калибровка','Настройка','Брак'].indexOf(d.stage)>=0)actions.appendChild(el('p','Статус «'+d.stage+'» сейчас меняется только вручную в таблице.','gwf-hint'));
  if(actions.children.length)art.appendChild(actions);return art;
 }
+function injectStyle(){if(document.getElementById('gwf-style'))return;var st=document.createElement('style');st.id='gwf-style';st.textContent=CSS;document.head.appendChild(st);}
 function draw(){
- var app=$('app');if(!app)return;app.replaceChildren();
- var top=el('div',null,'bar'),back=el('a','← В приложение');back.href='index.html';top.append(back,button('Обновить',function(){void load();}));
- app.append(top,el('h1','Газовые СИ: стадии и фото'));
- var m=el('p',S.message,'msg '+S.kind);m.id='msg';m.setAttribute('role','status');m.setAttribute('aria-live','polite');app.appendChild(m);
- if(!session()){app.appendChild(el('p','Войдите в основное приложение, затем откройте эту страницу снова.'));return;}
- if(S.fatal){app.appendChild(el('p',S.fatal,'msg error'));return;}
+ var app=S.host;if(!app)return;injectStyle();if(!/(^| )gwf( |$)/.test(app.className||''))app.className=((app.className||'')+' gwf').trim();app.replaceChildren();
+ var top=el('div',null,'gwf-bar');top.append(el('h2','Приборы, стадии и фото'),button('Обновить',function(){void load();}));app.appendChild(top);
+ var m=el('p',S.message,'gwf-msg '+S.kind);m.setAttribute('role','status');m.setAttribute('aria-live','polite');app.appendChild(m);
+ if(!session()){app.appendChild(el('p','Сессия истекла. Войдите в приложение заново.'));return;}
+ if(S.fatal){app.appendChild(el('p',S.fatal,'gwf-msg error'));return;}
  if(S.loading&&!S.devices.length){app.appendChild(el('p','Загрузка…'));return;}
  var counts={};FILTERS.forEach(function(f){counts[f[0]]=0;});S.devices.forEach(function(d){counts.all++;if(d.stage!=='Выдан')counts.active++;var g=stageGroup(d.stage);if(counts[g]!=null)counts[g]++;});
- var chips=el('div',null,'bar chips');FILTERS.forEach(function(f){var b=button(f[1]+' '+counts[f[0]],function(){S.filter=f[0];S.selected.clear();draw();},S.filter===f[0]?'on':'');chips.appendChild(b);});app.appendChild(chips);
- var search=el('input');search.type='search';search.placeholder='Заводской номер, модель, акт, клиент, собственник';search.value=S.q;search.setAttribute('aria-label','Поиск');search.oninput=function(){S.q=search.value;S.selected.clear();clearTimeout(S.t);S.t=setTimeout(draw,250);};app.appendChild(search);
+ var chips=el('div',null,'gwf-bar gwf-chips');FILTERS.forEach(function(f){var b=button(f[1]+' '+counts[f[0]],function(){S.filter=f[0];S.selected.clear();draw();},S.filter===f[0]?'on':'');chips.appendChild(b);});app.appendChild(chips);
+ var search=el('input');search.type='search';search.placeholder='Клиент, заводской номер, модель, акт, собственник';search.value=S.q;search.setAttribute('aria-label','Поиск');search.oninput=function(){S.q=search.value;S.selected.clear();clearTimeout(S.t);S.t=setTimeout(draw,250);};app.appendChild(search);
  var list=S.devices.filter(matches),groups=new Map();list.forEach(function(d){var key=d.actNumber||'Без номера';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(d);});
  if(!list.length)app.appendChild(el('p','Нет приборов по выбранным условиям.'));
- groups.forEach(function(items,key){var h=el('h2',key+' · '+(items[0].company||'Без клиента')+' · '+items.length+' шт.');app.appendChild(h);items.forEach(function(d){app.appendChild(card(d));});});
+ groups.forEach(function(items,key){app.appendChild(el('h4',key+' · '+(items[0].company||'Без клиента')+' · '+items.length+' шт.'));items.forEach(function(d){app.appendChild(card(d));});});
  var chosen=selectedDevices();
- if(chosen.length){var bar=el('div',null,'sticky');bar.appendChild(el('span','Выбрано: '+chosen.length));var acts=bulkActions(chosen);if(!acts.length)bar.appendChild(el('span','Выберите приборы с одной стадией','hint'));acts.forEach(function(a){var b=button(a.label,function(){void doStage(chosen,a.to);},'primary');b.disabled=S.busy||!a.enabled;if(!a.enabled)b.title=a.reason;bar.appendChild(b);});bar.appendChild(button('Снять выбор',function(){S.selected.clear();draw();}));app.appendChild(bar);}
+ if(chosen.length){var bar=el('div',null,'gwf-sticky');bar.appendChild(el('span','Выбрано: '+chosen.length));var acts=bulkActions(chosen);if(!acts.length)bar.appendChild(el('span','Выберите приборы с одной стадией','gwf-hint'));acts.forEach(function(a){var b=button(a.label,function(){void doStage(chosen,a.to);},'primary');b.disabled=S.busy||!a.enabled;if(!a.enabled)b.title=a.reason;bar.appendChild(b);});bar.appendChild(button('Снять выбор',function(){S.selected.clear();draw();}));app.appendChild(bar);}
 }
-function init(){draw();if(session())void load();}
-window.__gasWorkflow={S:S,actionsFor:actionsFor,bulkActions:bulkActions,stageGroup:stageGroup,matches:matches,canPhoto:canPhoto,load:load,doStage:doStage,uploadPhoto:uploadPhoto,viewPhoto:viewPhoto,draw:draw,init:init,setResizer:function(f){S.resizer=f;}};
-if(!window.__gasWorkflowManual){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();}
+function mount(host){S.host=host;S.devices=[];S.q='';S.filter='active';S.selected.clear();S.message='';S.kind='';S.fatal='';S.busy=false;clearTimeout(S.t);draw();if(session())void load();}
+var api={mount:mount,S:S,actionsFor:actionsFor,bulkActions:bulkActions,stageGroup:stageGroup,matches:matches,canPhoto:canPhoto,load:load,doStage:doStage,uploadPhoto:uploadPhoto,viewPhoto:viewPhoto,draw:draw,setResizer:function(f){S.resizer=f;}};
+window.GasWorkflow=api;window.__gasWorkflow=api;
 })();
