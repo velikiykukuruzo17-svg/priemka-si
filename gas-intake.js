@@ -185,7 +185,17 @@ window.printAct=async function() {
   var number=localStorage.getItem('gas_lastActNumber');
   if(!number){alert('Сначала создайте или выберите газовый акт.');return;}
   var tab=window.open('about:blank','_blank');
-  try {var result=await get('printAct',{number:number});if(tab)tab.location.href=result.pdfUrl;else alert(result.pdfUrl);}
+  try {
+    var result=await get('printAct',{number:number});
+    if(result.data&&result.mime==='application/pdf'){
+      // PDF приходит от сервера напрямую и открывается локально: доступ к файлу на Диске не нужен.
+      var bytes=Uint8Array.from(atob(result.data),function(c){return c.charCodeAt(0);});
+      var url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+      if(tab)tab.location.href=url;
+      else {var a=document.createElement('a');a.href=url;a.download=result.name||'akt.pdf';document.body.appendChild(a);a.click();a.remove();}
+      setTimeout(function(){URL.revokeObjectURL(url);},300000);
+    } else if(tab)tab.location.href=result.pdfUrl;else alert(result.pdfUrl);
+  }
   catch(e){if(tab)tab.close();alert(e.message);}
 };
 window.loadDevices=async function() {
