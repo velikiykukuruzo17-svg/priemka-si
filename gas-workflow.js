@@ -16,7 +16,7 @@ var CSS='.gwf{color:inherit}.gwf *{box-sizing:border-box}.gwf button{font:inheri
 '.gwf-actions{grid-column:2;display:flex;flex-wrap:wrap;gap:8px}.gwf-hint{font-size:13px;color:#fbbf24;margin:0}.gwf-sticky{position:fixed;left:0;right:0;bottom:0;background:#111a33;color:#fff;border-top:1px solid rgba(148,163,184,.4);padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;z-index:50}.gwf-sticky button{font:inherit;min-height:44px;padding:8px 14px;border-radius:12px;border:1px solid rgba(148,163,184,.5);background:rgba(148,163,184,.18);color:#fff;cursor:pointer}.gwf-sticky button.primary{background:linear-gradient(180deg,#3b82f6,#2563eb);border-color:#2563eb}.gwf-sticky button.danger{border-color:#f87171;color:#f87171}.gwf-sticky button:disabled{opacity:.45}'+
 '.gwf-overlay{position:fixed;inset:0;background:rgba(0,0,0,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:100;padding:12px;gap:10px}.gwf-overlay img{max-width:100%;max-height:78vh;border-radius:8px}.gwf-overlay p{color:#fff;margin:0}.gwf-overlay button{font:inherit;min-height:44px;padding:8px 16px;border-radius:12px;border:1px solid #2563eb;background:#2563eb;color:#fff;cursor:pointer}.gwf-overlay button.ghost{background:transparent;border-color:rgba(255,255,255,.5)}'+
 '.gwf-dialog{background:#111a33;color:#fff;border:1px solid rgba(148,163,184,.4);border-radius:16px;padding:18px;width:min(420px,100%);display:flex;flex-direction:column;gap:10px}.gwf-dialog h3{margin:0;font-size:18px}.gwf-dialog input{min-height:44px;padding:8px 12px;border-radius:12px;border:1px solid rgba(148,163,184,.5);background:rgba(255,255,255,.08);color:#fff;font:inherit}.gwf-dialog .gwf-row{justify-content:flex-end}';
-var S={host:null,devices:[],q:'',filter:'active',selected:new Set(),busy:false,message:'',kind:'',loading:false,resizer:null,fatal:'',t:null,admin:null,serverOk:false};
+var S={host:null,devices:[],q:'',filter:'active',selected:new Set(),busy:false,message:'',kind:'',loading:false,resizer:null,fatal:'',t:null,admin:null,serverOk:false,results:null};
 function el(tag,text,cls){var n=document.createElement(tag);if(text!=null)n.textContent=String(text);if(cls)n.className=cls;return n;}
 function button(text,fn,cls){var b=el('button',text,cls||'');b.type='button';b.onclick=fn;b.disabled=S.busy;return b;}
 function norm(v){return String(v==null?'':v).toLocaleLowerCase('ru').replace(/\s+/g,' ').trim();}
@@ -56,7 +56,7 @@ async function load(silent){
  try{if(!S.serverOk){await checkServer();S.serverOk=true;}var d=await request(getUrl({action:'gas_getDevices'}));if(d.section!=='gas'||!Array.isArray(d.devices))throw new Error('Газовый журнал не получен.');S.devices=d.devices;S.fatal='';
   var rows=new Set(d.devices.map(function(x){return x.row;}));Array.from(S.selected).forEach(function(r){if(!rows.has(r))S.selected.delete(r);});
  }catch(e){if(silent&&S.devices.length)say('Не удалось обновить список: '+e.message,'error');else S.fatal=e.message;}
- finally{S.loading=false;draw();}
+ finally{S.loading=false;if(silent&&S.results&&S.host&&S.host.contains(S.results)&&document.activeElement&&document.activeElement.type==='search'){renderResults();}else draw();}
 }
 function refresh(){S.serverOk=false;void load();}
 function selectedDevices(){return S.devices.filter(function(d){return S.selected.has(d.row);});}
@@ -147,7 +147,7 @@ function slot(d,kind,title){
 }
 function card(d){
  var admin=isAdmin(),acts=actionsFor(d,admin),art=el('article',null,'gwf-card'),pick=el('label',null,'gwf-pick'),box=el('input');box.type='checkbox';box.checked=S.selected.has(d.row);box.disabled=S.busy||(!acts.length&&!admin);box.setAttribute('aria-label','Выбрать '+d.name+' '+d.serial);
- box.onchange=function(){if(box.checked)S.selected.add(d.row);else S.selected.delete(d.row);draw();};pick.appendChild(box);
+ box.onchange=function(){if(box.checked)S.selected.add(d.row);else S.selected.delete(d.row);renderResults();};pick.appendChild(box);
  var main=el('div');main.appendChild(el('h3',(d.name||'')+' · '+d.serial));main.appendChild(el('span',d.stage,'gwf-badge '+stageClass(d.stage)));
  var vd=verdict(d);if(vd&&String(d.stage).indexOf('Поверен')!==0)main.appendChild(el('span','Результат поверки: '+vd,'gwf-badge '+(vd==='Годен'?'gwf-ok':'gwf-bad')));
  main.appendChild(el('p',d.type+' · акт '+d.actNumber+' · '+(d.company||'Без клиента'),'gwf-meta'));if(d.owner)main.appendChild(el('p','Собственник: '+d.owner,'gwf-meta'));if(d.address)main.appendChild(el('p','Адрес: '+d.address,'gwf-meta'));
@@ -162,8 +162,17 @@ function card(d){
  if(actions.children.length)art.appendChild(actions);return art;
 }
 function injectStyle(){if(document.getElementById('gwf-style'))return;var st=document.createElement('style');st.id='gwf-style';st.textContent=CSS;document.head.appendChild(st);}
+// При вводе в поиск перерисовывается только список: само поле поиска остаётся на месте, фокус и клавиатура не теряются.
+function renderResults(){
+ var host=S.results;if(!host)return;host.replaceChildren();var admin=isAdmin();
+ var list=S.devices.filter(matches),groups=new Map();list.forEach(function(d){var key=d.actNumber||'Без номера';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(d);});
+ if(!list.length)host.appendChild(el('p','Нет приборов по выбранным условиям.'));
+ groups.forEach(function(items,key){host.appendChild(el('h4',key+' · '+(items[0].company||'Без клиента')+' · '+items.length+' шт.'));items.forEach(function(d){host.appendChild(card(d));});});
+ var chosen=selectedDevices();
+ if(chosen.length){var bar=el('div',null,'gwf-sticky');bar.appendChild(el('span','Выбрано: '+chosen.length));var acts=bulkActions(chosen,admin);if(!acts.length&&!admin)bar.appendChild(el('span','Выберите приборы с одной стадией','gwf-hint'));acts.forEach(function(a){var b=button(a.label,function(){void doStage(chosen,a.to,a.override);},'primary');b.disabled=S.busy||!a.enabled;if(!a.enabled)b.title=a.reason;bar.appendChild(b);});if(admin)bar.appendChild(button('Удалить ('+chosen.length+')',function(){void deleteCards(chosen);},'danger'));bar.appendChild(button('Снять выбор',function(){S.selected.clear();renderResults();}));host.appendChild(bar);}
+}
 function draw(){
- var app=S.host;if(!app)return;injectStyle();if(!/(^| )gwf( |$)/.test(app.className||''))app.className=((app.className||'')+' gwf').trim();app.replaceChildren();
+ var app=S.host;if(!app)return;injectStyle();if(!/(^| )gwf( |$)/.test(app.className||''))app.className=((app.className||'')+' gwf').trim();app.replaceChildren();S.results=null;
  var top=el('div',null,'gwf-bar');top.append(el('h2','Приборы, стадии и фото'),button('Обновить',refresh));app.appendChild(top);
  var m=el('p',S.message,'gwf-msg '+S.kind);m.setAttribute('role','status');m.setAttribute('aria-live','polite');app.appendChild(m);
  if(!session()){app.appendChild(el('p','Сессия истекла. Войдите в приложение заново.'));return;}
@@ -173,14 +182,10 @@ function draw(){
  if(admin&&S.hasAdmin===false)app.appendChild(el('p','Администраторские действия появятся после обновления Code.gs на сервере.','gwf-hint'));
  var counts={};FILTERS.forEach(function(f){counts[f[0]]=0;});S.devices.forEach(function(d){counts.all++;if(d.stage!=='Выдан')counts.active++;var g=stageGroup(d.stage);if(counts[g]!=null)counts[g]++;});
  var chips=el('div',null,'gwf-bar gwf-chips');FILTERS.forEach(function(f){var b=button(f[1]+' '+counts[f[0]],function(){S.filter=f[0];S.selected.clear();draw();},S.filter===f[0]?'on':'');chips.appendChild(b);});app.appendChild(chips);
- var search=el('input');search.type='search';search.placeholder='Клиент, заводской номер, модель, акт, собственник';search.value=S.q;search.setAttribute('aria-label','Поиск');search.oninput=function(){S.q=search.value;S.selected.clear();clearTimeout(S.t);S.t=setTimeout(draw,250);};app.appendChild(search);
- var list=S.devices.filter(matches),groups=new Map();list.forEach(function(d){var key=d.actNumber||'Без номера';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(d);});
- if(!list.length)app.appendChild(el('p','Нет приборов по выбранным условиям.'));
- groups.forEach(function(items,key){app.appendChild(el('h4',key+' · '+(items[0].company||'Без клиента')+' · '+items.length+' шт.'));items.forEach(function(d){app.appendChild(card(d));});});
- var chosen=selectedDevices();
- if(chosen.length){var bar=el('div',null,'gwf-sticky');bar.appendChild(el('span','Выбрано: '+chosen.length));var acts=bulkActions(chosen,admin);if(!acts.length&&!admin)bar.appendChild(el('span','Выберите приборы с одной стадией','gwf-hint'));acts.forEach(function(a){var b=button(a.label,function(){void doStage(chosen,a.to,a.override);},'primary');b.disabled=S.busy||!a.enabled;if(!a.enabled)b.title=a.reason;bar.appendChild(b);});if(admin)bar.appendChild(button('Удалить ('+chosen.length+')',function(){void deleteCards(chosen);},'danger'));bar.appendChild(button('Снять выбор',function(){S.selected.clear();draw();}));app.appendChild(bar);}
+ var search=el('input');search.type='search';search.placeholder='Клиент, заводской номер, модель, акт, собственник';search.value=S.q;search.setAttribute('aria-label','Поиск');search.oninput=function(){S.q=search.value;S.selected.clear();clearTimeout(S.t);S.t=setTimeout(renderResults,200);};app.appendChild(search);
+ S.results=el('div');app.appendChild(S.results);renderResults();
 }
 function mount(host){S.host=host;S.devices=[];S.q='';S.filter='active';S.selected.clear();S.message='';S.kind='';S.fatal='';S.busy=false;S.serverOk=false;clearTimeout(S.t);draw();if(session())void load();}
-var api={mount:mount,S:S,actionsFor:actionsFor,bulkActions:bulkActions,stageGroup:stageGroup,matches:matches,canPhoto:canPhoto,verdict:verdict,load:load,doStage:doStage,deleteCards:deleteCards,uploadPhoto:uploadPhoto,viewPhoto:viewPhoto,draw:draw,setResizer:function(f){S.resizer=f;}};
+var api={mount:mount,S:S,actionsFor:actionsFor,bulkActions:bulkActions,stageGroup:stageGroup,matches:matches,canPhoto:canPhoto,verdict:verdict,load:load,doStage:doStage,deleteCards:deleteCards,uploadPhoto:uploadPhoto,viewPhoto:viewPhoto,draw:draw,renderResults:renderResults,setResizer:function(f){S.resizer=f;}};
 window.GasWorkflow=api;window.__gasWorkflow=api;
 })();
